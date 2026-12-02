@@ -78,7 +78,7 @@ NOTES:
             'must start with a letter or number; letters, numbers, dot, dash, underscore and path separators are allowed'
           )
           .refine((v) => !v.split(/[\\/]/).includes('..'), { message: "must not contain a '..' path segment" })
-          .describe("Payload file name or relative path, WITH the .json extension (e.g. 'dashboard-sales.json' or 'payload/dashboard-sales.json'). The value is passed to the CLI exactly as written — nothing is stripped or appended — and the CLI resolves it against '<cwd>/payload/' first, then '<cwd>'. The CLI does not add '.json' itself, so an extensionless name such as 'dashboard-sales' fails with 'Payload file not found'. Payload must follow the dashboard schema (with a `widgets` array; NOT a CRUD payload with `tableName`)."),
+          .describe("Payload file name or relative path, WITH the .json extension (e.g. 'dashboard-sales.json' or 'payload/dashboard-sales.json'). The value is passed to the CLI exactly as written — nothing is stripped or appended — and the CLI resolves it against '<cwd>/payload/' first, then '<cwd>'. The CLI does not add '.json' itself, so an extensionless name such as 'dashboard-sales' fails with 'Payload file not found'. A file inside a payload subfolder, e.g. 'mobile/v1/dash-sales.json', is served at /api/<project>/mobile/v1/<name>/dashboard (platform issue-226, PostgreSQL only). Payload must follow the dashboard schema (with a `widgets` array; NOT a CRUD payload with `tableName`)."),
         database: z
           .enum(['postgres', 'oracle', 'mysql', 'sqlite'])
           .optional()

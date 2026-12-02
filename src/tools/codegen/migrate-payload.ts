@@ -36,7 +36,7 @@ NOTES:
         name: z
           .string()
           .min(1)
-          .describe('Backend RDF payload file name (e.g. visitors.json). Resolved relative to cwd or cwd/payload/. REQUIRED.'),
+          .describe('Backend RDF payload file name (e.g. visitors.json). Resolved relative to cwd or cwd/payload/. An RDF in a payload subfolder (e.g. v2/visitors.json) updates the same page as the root RDF and sets its apiPath to the full path (v2/visitors). REQUIRED.'),
         project: z
           .string()
           .min(1)

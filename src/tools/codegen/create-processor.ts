@@ -3,6 +3,7 @@ import { access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { execProcess } from '../../lib/exec.js';
+import { cliPayloadFileName, payloadShapeError } from '../../lib/payload-path.js';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -13,19 +14,7 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-/**
- * Meniru normalisasi nama payload milik CLI. `processor create` memakai
- * ArgumentValidator.validatePayloadName yang sama dengan `endpoint create`:
- * '.json' dibuang bila ada, sisanya di-lowercase, lalu '.json' ditambahkan
- * kembali. Nama ber-path ditolak validator itu, jadi dideteksi terpisah.
- */
-function cliPayloadFileName(payload: string): string {
-  const base = payload.endsWith('.json') ? payload.slice(0, -5) : payload;
-  return `${base.toLowerCase()}.json`;
-}
 
-/** Pola nama yang diterima validator CLI setelah ekstensi dibuang. */
-const CLI_PAYLOAD_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,49}$/;
 
 /**
  * Meniru daftar kandidat readPayloadFile di generators/cli/processor/create.js.
@@ -61,7 +50,8 @@ DO NOT USE FOR:
 NOTES:
 - Without force, an existing implementation file is skipped ("custom code preserved").
 - With force, the implementation file is archived, then replaced by a fresh scaffold; custom code survives only in the archive. Warn the user before using force.
-- The payload must exist at <cwd>/payload/<name>.json; .json is optional, the name is lowercased, and path forms are rejected.`,
+- The payload must exist at <cwd>/payload/<name>.json; .json is optional and the name is lowercased.
+- A subfolder in 'payload' (e.g. 'mobile/v1/asset-sync.json') becomes URL segments: /api/{project}/mobile/v1/{name}. PostgreSQL only.`,
       inputSchema: {
         cwd: z
           .string()
@@ -72,7 +62,7 @@ NOTES:
         payload: z
           .string()
           .min(1)
-          .describe("File name of the processor payload JSON, WITH or WITHOUT the '.json' extension — both forms are accepted and resolve to the same file, because the CLI strips the extension, lowercases the name, and appends '.json' again. NOT a path: 'payload/order.json' or an absolute path is rejected by the CLI validator. The file is looked up at <cwd>/payload/<name>.json, then <cwd>/<name>.json. Base name max 50 chars, letters/numbers/dash/underscore only, cannot start or end with dash or underscore. REQUIRED."),
+          .describe("File name of the processor payload JSON, WITH or WITHOUT the '.json' extension — both forms are accepted and resolve to the same file, because the CLI strips the extension, lowercases the name, and appends '.json' again. The file is looked up at <cwd>/payload/<name>.json, then <cwd>/<name>.json. A subfolder inside payload/ is allowed and becomes URL segments (platform issue-226): 'mobile/v1/asset-sync.json' is served at /api/<project>/mobile/v1/<name>; subfolders 'query' and 'processor' are rejected; PostgreSQL only. Absolute paths are rejected. Base name max 50 chars, letters/numbers/dash/underscore only, cannot start or end with dash or underscore. REQUIRED."),
         database: z
           .enum(['postgres', 'mysql', 'oracle', 'sqlite'])
           .optional()
@@ -123,7 +113,8 @@ For the assistant:
       // remaining name to a lowercase '<name>.json'. Mirroring that here turns a late
       // CLI failure into an actionable precondition, without ever changing the value
       // that is sent — the argument below is still passed verbatim.
-      if (payload.includes('/') || payload.includes('\\') || !CLI_PAYLOAD_NAME.test(cliPayloadFileName(payload).slice(0, -5))) {
+      const shapeError = payloadShapeError(payload);
+      if (shapeError) {
         return {
           content: [
             {
@@ -132,12 +123,13 @@ For the assistant:
 
 Project path: ${projectCwd}
 Payload argument: ${payload}
-Accepted shape: a bare file name, optionally ending in '.json' — letters, numbers, dash, underscore only, starting with a letter or number, max 50 characters before the extension.
+Problem: ${shapeError}
+Accepted shape: a file name, optionally ending in '.json' and optionally inside a payload subfolder such as 'mobile/v1/' — letters, numbers, dash, underscore only, starting with a letter or number, max 50 characters before the extension.
 
 For the assistant:
-- The processor generator does not accept a path here, only a file name. It always looks inside the project's payload/ folder (falling back to the project root).
-- Retry with just the file name, e.g. 'order-processor.json' instead of 'payload/order-processor.json'.
-- When explaining to the user, say something like "the payload has to be given as a file name inside the payload/ folder, not as a path". Do not mention internal tool names.`,
+- The processor generator looks inside the project's payload/ folder (falling back to the project root). A subfolder inside payload/ is allowed, e.g. 'mobile/v1/order-processor.json', but an absolute path is not.
+- Fix the problem named above and retry.
+- When explaining to the user, say something like "the payload has to be a file inside the payload/ folder". Do not mention internal tool names.`,
             },
           ],
           isError: false,

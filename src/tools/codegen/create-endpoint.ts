@@ -3,6 +3,7 @@ import { access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { execProcess } from '../../lib/exec.js';
+import { cliPayloadFileName, payloadShapeError } from '../../lib/payload-path.js';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -13,17 +14,6 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-/**
- * Meniru normalisasi nama payload milik CLI, yaitu
- * generators/lib/validators/argument-validator.js `validatePayloadName`:
- * ekstensi '.json' dibuang bila ada, sisanya di-lowercase, lalu '.json'
- * ditambahkan kembali. Karena itu 'Users' dan 'users.json' menghasilkan file
- * yang sama, dan nilai parameter tetap dikirim apa adanya ke CLI.
- */
-function cliPayloadFileName(payload: string): string {
-  const base = payload.endsWith('.json') ? payload.slice(0, -5) : payload;
-  return `${base.toLowerCase()}.json`;
-}
 
 /**
  * Meniru daftar kandidat CLI (`PayloadValidator.findPayloadFile`) untuk
@@ -63,7 +53,8 @@ NOTES:
 - Leave 'database' unset unless the user named one: the CLI reads DB_TYPE from the config, and a guessed value overrides it.
 - force=false is a conflict probe: when the module exists, nothing is written and the run is reported as aborted.
 - 'payload' takes the file name with or without .json, resolved from <cwd>/payload/.
-- Reserved project names (src, lib, node_modules, config, utils, models, controllers, middleware, routes) and endpoint names (health, status, admin, api, auth, login, logout, register, index, main, app, config, test, docs, swagger, graphql, websocket, socket) are rejected.
+- A 'payload' subfolder (mobile/v1/x.json) becomes URL segments /api/{project}/mobile/v1/{endpoint}: an API version or mobile contract beside the root endpoint, same permission resource. PostgreSQL only.
+- Reserved project and endpoint names (listed in the 'project' and 'endpoint' parameters) are rejected.
 - When archives were created, tell the user the previous versions are kept for rollback.`,
       inputSchema: {
         cwd: z
@@ -85,12 +76,12 @@ NOTES:
         payload: z
           .string()
           .min(1)
-          .max(55)
-          .regex(
-            /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,49}(\.json)?$/,
-            'must start with a letter or number; only letters, numbers, dashes, underscores allowed, with an optional .json extension'
-          )
-          .describe("Payload file name, WITH or WITHOUT the '.json' extension — both forms are accepted and resolve to the same file, because the CLI strips the extension, lowercases the name, and appends '.json' again. The file must exist at <cwd>/payload/<name>.json or <cwd>/<name>.json. Path forms ('payload/users.json', absolute paths) are rejected by the CLI: pass the bare file name only. Base name max 50 chars, cannot start or end with dash or underscore. Note the lowercasing: a file literally named 'Users.json' is NOT found on a case-sensitive filesystem."),
+          .max(200)
+          .superRefine((v, ctx) => {
+            const error = payloadShapeError(v);
+            if (error) ctx.addIssue({ code: z.ZodIssueCode.custom, message: error });
+          })
+          .describe("Payload file name, WITH or WITHOUT the '.json' extension; the CLI strips the extension, lowercases the name, and appends '.json' again. The file must exist at <cwd>/payload/<name>.json or <cwd>/<name>.json. A subfolder inside payload/ is allowed and becomes URL segments (platform issue-226): 'mobile/v1/asset-type.json' is served at /api/<project>/mobile/v1/<endpoint>, and the module, model, and examples are written to the same subfolder. Subfolders 'query' and 'processor' are rejected, and so is a first subfolder named like an existing root endpoint. Subfolders work on PostgreSQL only; other dialects keep payloads directly in payload/. File base name max 50 chars, cannot start or end with dash or underscore."),
         database: z
           .enum(['postgres', 'oracle', 'mysql', 'sqlite'])
           .optional()

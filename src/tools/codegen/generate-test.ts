@@ -35,7 +35,7 @@ NOTES:
           .min(1)
           .describe('Absolute path of the backend project folder (must contain node_modules/@restforgejs/platform)'),
         project: z.string().min(1).describe('Target project name. REQUIRED.'),
-        endpoint: z.string().min(1).describe('Name of the existing endpoint to test. REQUIRED.'),
+        endpoint: z.string().min(1).describe("Name of the existing endpoint to test. For an endpoint generated from a payload subfolder, pass its full path, e.g. 'mobile/v1/asset-type'. REQUIRED."),
         port: z
           .number()
           .int()
