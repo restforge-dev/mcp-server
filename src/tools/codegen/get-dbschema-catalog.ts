@@ -3,6 +3,12 @@ import { access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { execProcess } from '../../lib/exec.js';
+import {
+  DBSCHEMA_ARRAY_SECTIONS,
+  DBSCHEMA_SECTIONS,
+  filterDbschemaCatalog,
+  resolveDbschemaSections,
+} from '../../lib/catalog-filter.js';
 
 export function registerCodegenGetDbschemaCatalog(server: McpServer): void {
   server.registerTool(
@@ -12,12 +18,12 @@ export function registerCodegenGetDbschemaCatalog(server: McpServer): void {
       description: `Get the authoritative JSON catalog of the SDF syntax (dbschema-kit defineModel): options, field types and modifiers, constraints, relations, referential actions, checks, audit columns, soft-delete contract, shorthand syntax, naming rules, and dialect support. Sourced from the installed platform, so use it as ground truth and do not invent syntax.
 
 USE WHEN:
-- Before writing or editing schema/<table>.js, once the fields are settled: request only the sections the file needs (e.g. fieldTypes, shorthandSyntax, auditColumns, relationTypes), once per session
-- The user asks about SDF syntax: defineModel, shorthand such as 'string:36 pk' or 'decimal:15,2 default:0', relations, unique, checks, onDelete ("field type apa saja")
-- Audit columns or soft-delete in the schema layer (section=softDelete)
-- Transaction document lock block in the schema layer (section=document)
-- Readable master codes built from a name, such as a category code (section=abbreviations)
-- Which dialects are supported
+- Before writing or editing schema/<table>.js, once the fields are settled: pass section="authoring" or sections=[...] for only the slices the file needs, once per session
+- The user asks about SDF syntax: defineModel, shorthand such as 'string:36 pk' or 'decimal:15,2 default:0', relations, uniques, checks, onDelete ("field type apa saja")
+- Audit columns or soft-delete in the schema layer (section="softDelete")
+- Transaction document lock block in the schema layer (section="document")
+- Readable master codes built from a name, such as a category code (section="abbreviations")
+- Which dialects are supported (section="dialectSupport")
 
 DO NOT USE FOR:
 - Validating a schema file -> 'codegen_dbschema_validate'
@@ -26,40 +32,37 @@ DO NOT USE FOR:
 - Live tables -> 'codegen_list_tables' / 'codegen_describe_table'
 
 NOTES:
-- PK/FK convention: UUID primary keys and the foreign keys that reference them are string:36 (the uuid type only appears in introspected SDF). Foreign keys go in relations as belongsTo entries (localKey, references, onDelete); never write the inline fk: shorthand.
-- Soft-delete (PostgreSQL only): is_deleted, deleted_at, and deleted_by exist exactly when softDelete.enabled is true; reusable unique columns need a single-column string UNIQUE with length >= base + 38.`,
+- Filter with section="authoring" (core defineModel options, fieldTypes, shorthandSyntax, constraints, relationTypes, referentialActions, checkOperations, auditColumns) or sections=[...] to avoid loading the full catalog.
+- UUID PK/FK columns are string:36 (uuid is only for introspected native UUID). Foreign keys go in relations as belongsTo (localKey, references, onDelete), never inline fk:.`,
       inputSchema: {
         cwd: z
           .string()
           .min(1)
           .describe('Absolute path of the project folder (must contain node_modules/@restforgejs/platform)'),
         section: z
-          .enum([
-            'defineModelOptions',
-            'fieldTypes',
-            'constraints',
-            'relationTypes',
-            'referentialActions',
-            'checkOperations',
-            'auditColumns',
-            'softDelete',
-            'document',
-            'abbreviations',
-            'shorthandSyntax',
-            'namingRules',
-            'dialectSupport',
-          ])
+          .enum([...DBSCHEMA_SECTIONS, 'authoring'])
           .optional()
-          .describe('Filter to a single catalog section. When omitted, the full catalog is returned.'),
+          .describe(
+            'Filter to one catalog section, or "authoring" for the core table-authoring bundle (core defineModelOptions, fieldTypes, shorthandSyntax, constraints, relationTypes, referentialActions, checkOperations, auditColumns). Omit only when the full catalog is genuinely needed.'
+          ),
+        sections: z
+          .array(z.enum(DBSCHEMA_SECTIONS))
+          .min(1)
+          .optional()
+          .describe(
+            'Filter to multiple catalog sections in a single call (e.g. ["fieldTypes", "shorthandSyntax", "auditColumns"]). Avoids loading the full catalog or making repeated calls.'
+          ),
         name: z
           .string()
           .min(1)
           .optional()
-          .describe('Filter array sections by exact name (e.g. "string", "belongsTo", "cascade"). Only valid together with one of: section=defineModelOptions, fieldTypes, constraints, relationTypes, referentialActions, checkOperations, dialectSupport. The CLI rejects it for the other sections (auditColumns, softDelete, document, abbreviations, shorthandSyntax, namingRules).'),
+          .describe(
+            'Filter array sections by exact name (e.g. "string", "belongsTo", "cascade"). Valid with defineModelOptions, fieldTypes, constraints, relationTypes, referentialActions, checkOperations, or dialectSupport.'
+          ),
         kind: z
           .enum(['standalone', 'value'])
           .optional()
-          .describe('Filter constraints by kind. Only valid with section=constraints.'),
+          .describe('Filter constraints by kind. Valid when constraints is among the requested sections.'),
       },
       annotations: {
         title: 'Get dbschema-kit Catalog',
@@ -67,11 +70,15 @@ NOTES:
         idempotentHint: true,
       },
     },
-    async ({ cwd, section, name, kind }) => {
+    async ({ cwd, section, sections, name, kind }) => {
       const projectCwd = resolve(cwd);
+      const { selected, isAuthoringPreset } = resolveDbschemaSections(section, sections);
+      const sectionLabel = isAuthoringPreset
+        ? `authoring (${selected?.join(', ')})`
+        : selected
+          ? selected.join(', ')
+          : 'all';
 
-      // Precondition check: @restforgejs/platform must be installed before this CLI command can run.
-      // Treated as a non-error precondition per the authoring guide §3.4.
       try {
         await access(join(projectCwd, 'node_modules', '@restforgejs', 'platform'));
       } catch {
@@ -83,39 +90,62 @@ NOTES:
 
 Project path: ${projectCwd}
 Expected location: node_modules/@restforgejs/platform
-Requested section: ${section ?? 'all'}
-Requested name filter: ${name ?? 'none'}
-Requested kind filter: ${kind ?? 'none'}
+Requested section(s): ${sectionLabel}
 
 For the assistant:
-- The dbschema-kit catalog can only be retrieved once the RESTForge package is installed locally.
-- Suggest installing the package first, then retry getting the catalog.
-- When explaining to the user, say something like "the RESTForge package isn't installed yet — should I install it first?". Do not mention internal tool names.`,
+- Suggest installing @restforgejs/platform in the project first, then retry. Do not mention internal tool names.`,
             },
           ],
-          isError: false, // per §3.4
+          isError: false,
         };
       }
 
-      // Forward only the arguments the user supplied. CLI defaults remain in
-      // effect when the user does not specify them. per §3.5
+      if (kind !== undefined && (!selected || !selected.includes('constraints'))) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Invalid filter combination: 'kind' requires 'constraints' in section/sections (requested: ${sectionLabel}).`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      if (
+        name !== undefined &&
+        (!selected || !selected.some((sec) => DBSCHEMA_ARRAY_SECTIONS.has(sec)))
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Invalid filter combination: 'name' requires at least one array section (defineModelOptions, fieldTypes, constraints, relationTypes, referentialActions, checkOperations, dialectSupport). Requested: ${sectionLabel}.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      // Forward directly to CLI `--section` when exactly one raw section is requested;
+      // otherwise fetch once and slice in memory so multi-section / preset requests run in one subprocess.
+      const singleCliSection =
+        !isAuthoringPreset && selected && selected.length === 1 ? selected[0] : undefined;
+
       const cliArgs = ['restforge', 'catalog', 'dbschema'];
-      if (section !== undefined) cliArgs.push(`--section=${section}`);
-      if (name !== undefined) cliArgs.push(`--name=${name}`);
-      if (kind !== undefined) cliArgs.push(`--kind=${kind}`);
+      if (singleCliSection !== undefined) {
+        cliArgs.push(`--section=${singleCliSection}`);
+        if (name !== undefined) cliArgs.push(`--name=${name}`);
+        if (kind !== undefined) cliArgs.push(`--kind=${kind}`);
+      }
 
-      const result = await execProcess(
-        'npx',
-        cliArgs,
-        {
-          cwd: projectCwd,
-          timeout: 15_000,
-          env: { NODE_ENV: 'production' },
-          stripFinalNewline: true,
-        }
-      );
+      const result = await execProcess('npx', cliArgs, {
+        cwd: projectCwd,
+        timeout: 15_000,
+        env: { NODE_ENV: 'production' },
+        stripFinalNewline: true,
+      });
 
-      // CLI failure: real error per §3.4; structured per §3.5.
       if (!result.success) {
         return {
           content: [
@@ -124,9 +154,7 @@ For the assistant:
               text: `Failed to retrieve the dbschema-kit catalog.
 
 Project path: ${projectCwd}
-Section filter: ${section ?? 'all'}
-Name filter: ${name ?? 'none'}
-Kind filter: ${kind ?? 'none'}
+Section filter: ${sectionLabel}
 Command: ${result.command}
 Exit code: ${result.exitCode}
 
@@ -139,17 +167,13 @@ ${result.stderr}
 --- end CLI output ---
 
 For the assistant:
-- Tell the user that the schema catalog could not be retrieved.
-- A common cause is an older RESTForge version that does not yet expose this command. If the CLI output mentions an unknown command, suggest upgrading the package as a likely fix.
-- Another common cause is an invalid filter combination (e.g. kind without section=constraints). The CLI surfaces the rule in its error message.
-- Do not paste the raw stdout/stderr unless the user explicitly asks. Do not mention internal tool names.`,
+- Relay the failure in plain language (check package version or filter arguments) without pasting raw CLI output or internal tool names.`,
             },
           ],
-          isError: true, // per §3.4
+          isError: true,
         };
       }
 
-      // Validate JSON output. Parse failure is a real error per §3.4 (CLI succeeded but produced invalid output).
       let parsed: unknown;
       try {
         parsed = JSON.parse(result.stdout);
@@ -159,88 +183,34 @@ For the assistant:
           content: [
             {
               type: 'text',
-              text: `Failed to parse dbschema-kit catalog JSON.
-
-Project path: ${projectCwd}
-Reason: ${msg}
-
---- Raw stdout ---
-${result.stdout}
---- end Raw stdout ---
-
-For the assistant:
-- The CLI returned output that is not valid JSON.
-- Summarise this to the user in plain language; do not paste the raw stdout unless they explicitly ask.
-- Suggest checking that the installed package version is compatible. Do not mention internal tool names.`,
+              text: `Failed to parse dbschema-kit catalog JSON (${msg}).`,
             },
           ],
-          isError: true, // per §3.4
+          isError: true,
         };
       }
 
-      // Defensive labeled facts: tolerate shape changes upstream.
       const root = (parsed ?? {}) as Record<string, unknown>;
-      const summary = (root.summary ?? {}) as Record<string, unknown>;
-      const totalFieldTypes =
-        typeof summary.totalFieldTypes === 'number' ? summary.totalFieldTypes : 'unknown';
-      const totalConstraints =
-        typeof summary.totalConstraints === 'number' ? summary.totalConstraints : 'unknown';
-      const totalRelationTypes =
-        typeof summary.totalRelationTypes === 'number' ? summary.totalRelationTypes : 'unknown';
-      const totalReferentialActions =
-        typeof summary.totalReferentialActions === 'number'
-          ? summary.totalReferentialActions
-          : 'unknown';
-      const totalCheckOperations =
-        typeof summary.totalCheckOperations === 'number' ? summary.totalCheckOperations : 'unknown';
-      const totalAuditColumns =
-        typeof summary.totalAuditColumns === 'number' ? summary.totalAuditColumns : 'unknown';
-      const totalDialects =
-        typeof summary.totalDialects === 'number' ? summary.totalDialects : 'unknown';
+      const filtered = singleCliSection
+        ? root
+        : filterDbschemaCatalog(root, { section, sections, name, kind });
       const sourceLabel = typeof root.source === 'string' ? root.source : 'dbschema-catalog';
+      const compactJson = JSON.stringify(filtered);
 
-      const prettyJson = JSON.stringify(parsed, null, 2);
-
-      // Success: one-line summary + labeled facts + fenced JSON output per §3.5.
       return {
         content: [
           {
             type: 'text',
-            text: `dbschema-kit catalog retrieved successfully.
-
-Project path: ${projectCwd}
-Source: restforge (${sourceLabel}) — single source of truth for the installed runtime version
-Section filter: ${section ?? 'all'}
-Name filter: ${name ?? 'none'}
-Kind filter: ${kind ?? 'none'}
-totalFieldTypes: ${totalFieldTypes}
-totalConstraints: ${totalConstraints}
-totalRelationTypes: ${totalRelationTypes}
-totalReferentialActions: ${totalReferentialActions}
-totalCheckOperations: ${totalCheckOperations}
-totalAuditColumns: ${totalAuditColumns}
-totalDialects: ${totalDialects}
+            text: `dbschema-kit catalog retrieved (${sourceLabel}, section(s): ${sectionLabel}).
 
 --- dbschema-kit Catalog (JSON) ---
-${prettyJson}
+${compactJson}
 --- end dbschema-kit Catalog (JSON) ---
 
 For the assistant:
-- Confirm to the user that the catalog is available. Summarise in plain language: how many field types, constraints, relation types, referential actions, check operations, and dialects are listed.
-- Do not paste the full JSON unless the user explicitly asks. If the user only asked to "see the catalog", offer to drill into a specific section (field types, constraints, relations, shorthand syntax, naming rules) instead of dumping everything.
-- Use this catalog as ground truth when the user is:
-  * Asking "how is a schema file structured?" or "what does defineModel accept?"
-  * Authoring a schema file manually (via the Write/Edit tools)
-  * Asking about a specific construct (a field type, a constraint, a relation, a referential action, a check operation)
-  * Asking about shorthand syntax like \`string:36 pk\` or \`decimal:15,2 default:0\`
-  * Asking which dialects are supported and what differs between them
-- The catalog is dialect-agnostic (it describes the API). Dialect-specific differences (column type rendering, identifier quoting, FK syntax) are applied at DDL generation time, not at schema authoring time.
-- Match the API exactly. Do not invent flags, options, or behaviors that are not present in the catalog. If something the user wants is not in the catalog, say so honestly rather than fabricating.
-- After grounding from the catalog, the natural next step depends on user intent:
-  * Author a new file -> the schema-init action.
-  * Validate existing files -> the schema-validate action.
-  * Apply schema to DB -> dry-run first, then migrate.
-- Match the user's language.`,
+- Use only options and syntax present in this JSON; do not invent syntax or read offline catalog mirrors.
+- New table next step: write schema/<table>.js directly with the file tools (never schema-init unless the user explicitly asked for a draft skeleton), then validate with schema-validate.
+- Match the user's language; summarise rather than pasting raw JSON unless asked; do not mention internal tool names.`,
           },
         ],
       };

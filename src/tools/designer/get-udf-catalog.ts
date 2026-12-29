@@ -2,16 +2,17 @@ import { z } from 'zod';
 import { resolve } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { execProcess } from '../../lib/exec.js';
+import { UDF_SECTIONS, filterUdfCatalog } from '../../lib/catalog-filter.js';
 
 export function registerDesignerGetUdfCatalog(server: McpServer): void {
   server.registerTool(
     'designer_get_udf_catalog',
     {
       title: 'Get UDF Catalog',
-      description: `Get the authoritative JSON catalog of RESTForge Designer UDF rules (field types, editor modes, badge colors, id generation, navigation item types and depth, required appConfig fields, port range, number format, dashboard widgets, charts, and data sources), by running npx restforge-designer catalog. It comes from the designer's own validator, so it matches the installed version.
+      description: `Get the authoritative JSON catalog of RESTForge Designer UDF rules (field types, editor modes, badge colors, id generation, navigation item types and depth, required appConfig fields, port range, number format, page/feature options, dashboard widgets, charts, and data sources), by running npx restforge-designer catalog. Comes from the designer's own validator, matching the installed version.
 
 USE WHEN:
-- Before composing or editing a UDF, to ground field types and required fields
+- Before composing or editing a UDF: pass section or sections (fields, navigation, app-config, dashboard, features, pages) for only the slice needed
 - The user asks about UDF rules ("tipe field UDF apa yang valid", "struktur appConfig", "which dashboard widgets are available")
 - 'designer_validate_payload' rejected a UDF and the allowed values are needed to fix it
 
@@ -22,21 +23,28 @@ DO NOT USE FOR:
 - Backend RDF fieldValidation rules -> 'codegen_get_field_validation_catalog'
 
 NOTES:
-- 'section' limits the output: fields, navigation, app-config, dashboard, or all.
-- Read-only and needs no license. An older designer without the catalog command is reported as a precondition; suggest updating the package.`,
+- Filter with section or sections (fields, navigation, app-config, dashboard, features, pages) to avoid loading unused slices.
+- Read-only and needs no license.`,
       inputSchema: {
         cwd: z
           .string()
           .min(1)
           .optional()
           .describe(
-            'Working directory where the binary is run. The catalog does not depend on cwd (it is a static constant); defaults to the process cwd when omitted.'
+            'Working directory where the binary is run. Defaults to the process cwd when omitted.'
           ),
         section: z
-          .enum(['fields', 'navigation', 'app-config', 'dashboard', 'all'])
+          .enum([...UDF_SECTIONS, 'all'])
           .optional()
           .describe(
-            'Which slice of the catalog to return. The binary defaults to "all" when omitted (forward-only: not sent unless supplied).'
+            'Single slice of the catalog to return: fields, navigation, app-config, dashboard, features, pages, or all.'
+          ),
+        sections: z
+          .array(z.enum(UDF_SECTIONS))
+          .min(1)
+          .optional()
+          .describe(
+            'Multiple slices of the catalog to return in one call (e.g. ["fields", "features", "pages"]).'
           ),
       },
       annotations: {
@@ -45,11 +53,9 @@ NOTES:
         idempotentHint: true,
       },
     },
-    async ({ cwd, section }) => {
+    async ({ cwd, section, sections }) => {
       const resolvedCwd = cwd ? resolve(cwd) : process.cwd();
 
-      // Precondition check: `npx restforge-designer` must resolve to the binary bundled in the local @restforgejs/platform.
-      // Treated as a non-error precondition per the authoring guide §3.4.
       const probe = await execProcess('npx', ['restforge-designer', '--version'], {
         cwd: resolvedCwd,
         timeout: 10_000,
@@ -59,163 +65,105 @@ NOTES:
           content: [
             {
               type: 'text',
-              text: `Precondition not met: the RESTForge Designer command-line tool could not be run via npx (the @restforgejs/platform package may not be installed in this folder).
-
-Working directory: ${resolvedCwd}
-Probe command: ${probe.command}
-Exit code: ${probe.exitCode}
+              text: `Precondition not met: the RESTForge Designer command-line tool could not be run via npx (@restforgejs/platform may not be installed in ${resolvedCwd}).
 
 For the assistant:
-- Make sure this project was created with 'npx create-restforge-app' (or the @restforgejs/platform package is installed in the project folder) before the UDF catalog can be retrieved, then try again.
-- When explaining to the user, say something like "the RESTForge Designer tool couldn't run — make sure this project was created with create-restforge-app (or the RESTForge platform package is installed here), then try again". Do not mention internal tool names.
-- Once it can run, retry getting the catalog.`,
+- Make sure @restforgejs/platform is installed in the project folder (e.g. via create-restforge-app), then retry. Do not mention internal tool names.`,
             },
           ],
-          isError: false, // per §3.4
+          isError: false,
         };
       }
 
-      // Forward only the arguments the user supplied (forward-only per §3.5 / D6).
+      const activeSections = [
+        ...(section && section !== 'all' ? [section] : []),
+        ...(sections ?? []),
+      ];
+      const uniqueSections = [...new Set(activeSections)];
+      const singleCliSection =
+        section === 'all' && (!sections || sections.length === 0)
+          ? 'all'
+          : uniqueSections.length === 1
+            ? uniqueSections[0]
+            : undefined;
+
       const args = ['catalog'];
-      if (section) args.push(`--section=${section}`);
+      if (singleCliSection) args.push(`--section=${singleCliSection}`);
 
       const result = await execProcess('npx', ['restforge-designer', ...args], {
         cwd: resolvedCwd,
         timeout: 15_000,
       });
 
-      // Branch 1 — binary too old: the 'catalog' subcommand does not exist yet.
-      // Best-effort detection: a failed run whose output carries clap's
-      // "unrecognized subcommand" error. Mapped to a NON-error precondition
-      // (binary needs updating), per the campaign note and §3.4.
       const combinedOutput = `${result.stderr}\n${result.stdout}`.toLowerCase();
       if (!result.success && combinedOutput.includes('unrecognized subcommand')) {
         return {
           content: [
             {
               type: 'text',
-              text: `Precondition not met: the installed RESTForge Designer does not support the UDF catalog yet.
-
-Working directory: ${resolvedCwd}
-Installed version: ${probe.stdout.trim() || 'unknown'}
-Command: ${result.command}
-Exit code: ${result.exitCode}
-
-For the assistant:
-- The installed RESTForge Designer is too old: it does not recognize the catalog command.
-- When explaining to the user, say something like "your RESTForge Designer is an older version that doesn't expose the UDF catalog yet — please update RESTForge Designer to the latest version and try again". Do not mention internal tool names.
-- Once it is updated, retry getting the catalog.`,
+              text: `Precondition not met: the installed RESTForge Designer (${probe.stdout.trim() || 'unknown'}) does not support the UDF catalog command yet. Suggest updating @restforgejs/platform.`,
             },
           ],
-          isError: false, // non-error precondition: binary needs updating
+          isError: false,
         };
       }
 
-      // Branch — unexpected crash/timeout: no real exit code (-1). Pre-flight
-      // already confirmed the binary spawns, so this is a real failure per §3.4.
       if (result.exitCode === -1) {
         return {
           content: [
             {
               type: 'text',
-              text: `Getting the UDF catalog did not complete — the command crashed or timed out.
-
-Working directory: ${resolvedCwd}
-Command: ${result.command}
-
---- stderr ---
-${result.stderr}
---- end stderr ---
-
-For the assistant:
-- The Designer CLI did not finish (likely a crash or timeout), so there is no catalog to report.
-- Tell the user the catalog could not be retrieved and offer to retry. Do not mention internal tool names.`,
+              text: `Getting the UDF catalog crashed or timed out.\n\nstderr:\n${result.stderr}`,
             },
           ],
-          isError: true, // per §3.4 — unexpected crash/timeout
+          isError: true,
         };
       }
 
-      // Branch 3 — other non-zero exit: the binary recognizes 'catalog' but failed
-      // for another reason. Read-only relay per D7 (isError:false), guide the model
-      // to read the output.
       if (!result.success) {
-        const stderrBlock = result.stderr
-          ? `\n--- stderr ---\n${result.stderr}\n--- end stderr ---\n`
-          : '';
         return {
           content: [
             {
               type: 'text',
-              text: `Getting the UDF catalog ran but reported a non-zero exit.
-
-Working directory: ${resolvedCwd}
-Command: ${result.command}
-Exit code: ${result.exitCode}
-
---- stdout ---
-${result.stdout}
---- end stdout ---
-${stderrBlock}
-For the assistant:
-- The Designer CLI ran to completion but returned a non-zero exit. Read the output above and relay the situation to the user; this is a verdict to convey, not a tool malfunction.
-- Do not paste the raw CLI output unless the user explicitly asks. Do not mention internal tool names. Match the user's language.`,
+              text: `Getting the UDF catalog exited with code ${result.exitCode}.\n\nstdout:\n${result.stdout}\n\nstderr:\n${result.stderr}`,
             },
           ],
-          isError: false, // read-only relay per D7
+          isError: false,
         };
       }
 
-      // Branch 2 — success: pass the catalog JSON through untouched, with grounding
-      // guidance for the assistant. We do not reshape or interpret the catalog.
-      let parsed: unknown = null;
-      let prettyJson = result.stdout;
+      let compactJson = result.stdout.trim();
       let catalogVersion: string | number = 'unknown';
-      let sectionsLabel: string = section ?? 'all';
+      let sectionsLabel: string = uniqueSections.length > 0 ? uniqueSections.join(', ') : 'all';
       try {
-        parsed = JSON.parse(result.stdout);
-        prettyJson = JSON.stringify(parsed, null, 2);
-        const root = (parsed ?? {}) as Record<string, unknown>;
-        if (typeof root.udfCatalogVersion === 'number' || typeof root.udfCatalogVersion === 'string') {
-          catalogVersion = root.udfCatalogVersion;
+        const parsed = JSON.parse(result.stdout) as Record<string, unknown>;
+        if (typeof parsed.udfCatalogVersion === 'number' || typeof parsed.udfCatalogVersion === 'string') {
+          catalogVersion = parsed.udfCatalogVersion;
         }
-        // When no --section was supplied, the binary returns the full catalog; surface
-        // which top-level sections are present (excluding the version marker).
-        if (!section) {
-          const keys = Object.keys(root).filter((k) => k !== 'udfCatalogVersion');
+        const filtered =
+          uniqueSections.length > 1 ? filterUdfCatalog(parsed, { section, sections }) : parsed;
+        if (uniqueSections.length === 0) {
+          const keys = Object.keys(filtered).filter((k) => k !== 'udfCatalogVersion');
           if (keys.length > 0) sectionsLabel = keys.join(', ');
         }
+        compactJson = JSON.stringify(filtered);
       } catch {
-        // Success exit but unparseable output: relay raw stdout rather than hard-fail
-        // (read-only designer tool, D7). The fenced block below carries the raw text.
+        // Relay raw stdout on parse failure.
       }
 
       return {
         content: [
           {
             type: 'text',
-            text: `UDF catalog retrieved successfully.
-
-Working directory: ${resolvedCwd}
-Source: npx restforge-designer (serialized from validator constants) — single source of truth for the installed designer version
-Installed version: ${probe.stdout.trim() || 'unknown'}
-udfCatalogVersion: ${catalogVersion}
-Section(s): ${sectionsLabel}
+            text: `UDF catalog retrieved (designer ${probe.stdout.trim() || 'unknown'}, udfCatalogVersion: ${catalogVersion}, section(s): ${sectionsLabel}).
 
 --- UDF Catalog (JSON) ---
-${prettyJson}
+${compactJson}
 --- end UDF Catalog (JSON) ---
 
 For the assistant:
-- Confirm to the user that the catalog is available. Summarise in plain language (e.g. how many valid field types, which sections are present).
-- Do not paste the full JSON block unless the user explicitly asks. If the user only asked to "see the catalog", offer to drill into a specific section (fields, navigation, app-config, dashboard) instead of dumping everything.
-- When authoring or editing a UDF payload, use this catalog as ground truth to:
-  * Restrict field "type" to the values in fields.validFieldTypes; reject anything else as invalid.
-  * Ensure appConfig includes every entry in appConfig.requiredFields, and keep port within appConfig.port range.
-  * Restrict editor modes, badge colors, id-generation modes/formats, navigation item types, and navigation depth to the enums and limits in the catalog.
-  * Restrict dashboard widget types, chart engines, and data source methods to the dashboard section's enums, and respect widgetsRequiringFields / forbiddenFields.
-- This is the DESIGNER (frontend UDF) catalog. Do not confuse it with the backend field validation catalog used for RDF payload fieldValidation constraints.
-- Do not mention internal tool names. Match the user's language.`,
+- Restrict UDF field types, appConfig keys, navigation items/depth, features, and dashboard widgets/charts strictly to this catalog; do not read offline catalog mirrors.
+- Match the user's language; summarise rather than dumping JSON; do not mention internal tool names.`,
           },
         ],
       };
