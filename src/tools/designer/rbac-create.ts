@@ -8,7 +8,7 @@ export function registerDesignerRbacCreate(server: McpServer): void {
     'designer_rbac_create',
     {
       title: 'Create RBAC Editor Pages',
-      description: `Create the RBAC editor pages (users, roles, role permissions) for an auth-service application and add the Administration group to the UDF navigation, by running npx restforge-designer rbac --create. Requires the vanilla-js-auth plugin.
+      description: `Create the RBAC editor pages (users, roles, role permissions) for an auth-service application and add the Administration group to the UDF navigation, by running npx restforge-designer rbac --create. Requires the template-01 plugin.
 
 USE WHEN:
 - A frontend project uses an auth-service and the user wants pages to manage users, roles, and role permissions
@@ -109,7 +109,7 @@ ${result.stdout}
 --- end stdout ---
 ${stderrBlock}
 For the assistant:
-- Tell the user the RBAC pages were not created; summarise the likely cause (e.g. UDF file or app folder not found, vanilla-js-auth plugin missing, pages already exist and overwrite was not set).
+- Tell the user the RBAC pages were not created; summarise the likely cause (e.g. UDF file or app folder not found, template-01 plugin missing, pages already exist and overwrite was not set).
   Do not paste raw output unless asked. Do not mention internal tool names.`,
             },
           ],

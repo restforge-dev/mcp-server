@@ -26,7 +26,7 @@ DO NOT USE FOR:
 NOTES:
 - Without overwrite, existing pages, the aggregator, and app-config.json are merged: user edits are kept and RDF changes are applied, using snapshots in <output>/.meta/pages/ (commit them, never edit them). dateFormat and dateTimeFormat always follow the backend config.
 - The command stops before writing when app-config.json belongs to a different appCode.
-- authAppCode + authApiUrl write the auth block (auth-service flow, plugin vanilla-js-auth); give both or neither.
+- authAppCode + authApiUrl write the auth block (auth-service flow, plugin template-01); give both or neither.
 - Next steps: validate the aggregator, preview, then generate. Point designer tools at <appCode>.json, not at page files.`,
       inputSchema: {
         cwd: z
@@ -65,7 +65,7 @@ NOTES:
           .string()
           .min(1)
           .optional()
-          .describe('Designer plugin ID written to appConfig.plugin. When omitted, the CLI uses its default (vanilla-js-basic).'),
+          .describe('Designer plugin ID written to appConfig.plugin. When omitted, the CLI uses its default (template-basic).'),
         port: z
           .number()
           .int()
@@ -153,7 +153,7 @@ For the assistant:
       }
 
       // Forward only the arguments the user supplied. CLI defaults
-      // (frontend/payload/ output, vanilla-js-basic plugin, port 8000, etc.)
+      // (frontend/payload/ output, template-basic plugin, port 8000, etc.)
       // stay in effect when the user does not specify them. per §3.5
       const args = ['restforge', 'payload', 'migrate', `--name=${name}`, `--project=${project}`];
       if (output) args.push(`--output=${output}`);

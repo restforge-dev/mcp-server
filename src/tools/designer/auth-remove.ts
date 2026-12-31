@@ -18,7 +18,7 @@ USE WHEN:
 
 DO NOT USE FOR:
 - Installing embedded auth -> 'designer_auth_create'
-- Removing the vanilla-js-auth plugin -> out of scope
+- Removing the template-01 plugin -> out of scope
 - Backend auth removal -> out of scope
 
 NOTES:

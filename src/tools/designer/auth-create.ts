@@ -17,8 +17,8 @@ USE WHEN:
 DO NOT USE FOR:
 - Removing embedded auth -> 'designer_auth_remove'
 - Backend auth -> 'project_auth'
-- Pages already generated with 'vanilla-js-auth' or 'vanilla-js-custom', or a missing-auth-artifacts warning -> 'designer_auth_attach'
-- RBAC (roles, permissions) -> auth-service with the 'vanilla-js-auth' plugin, not this tool
+- Pages already generated with 'template-01', or a missing-auth-artifacts warning -> 'designer_auth_attach'
+- RBAC (roles, permissions) -> auth-service with the 'template-01' plugin, not this tool
 - Generating pages -> 'designer_generate'
 
 NOTES:

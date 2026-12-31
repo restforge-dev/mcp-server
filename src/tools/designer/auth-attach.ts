@@ -13,14 +13,14 @@ export function registerDesignerAuthAttach(server: McpServer): void {
 USE WHEN:
 - The pages already exist and auth must be switched on afterwards ("pasang auth di app yang sudah jadi", "retrofit auth")
 - 'designer_generate' warned that the auth artifacts are missing
-- The UDF enables the auth block on 'vanilla-js-auth' or 'vanilla-js-custom' but the auth files were never rendered
+- The UDF enables the auth block on 'template-01' but the auth files were never rendered
 
 DO NOT USE FOR:
 - A standalone rfx_auth login/signup overlay -> 'designer_auth_create'
 - Removing embedded auth -> 'designer_auth_remove'
 - Backend auth -> 'project_auth'
 - Generating pages -> 'designer_generate'
-- An auth-service app ('vanilla-js-auth' with the auth block from payload migrate): the plugin already sends the token, so that flow ends at 'designer_generate' without this tool
+- An auth-service app ('template-01' with the auth block from payload migrate): the plugin already sends the token, so that flow ends at 'designer_generate' without this tool
 
 NOTES:
 - Always installs js/rfx_auth.js, injects its script tag into existing pages (not the login page), and writes the embeddedAuth marker to payload/app-config.json.

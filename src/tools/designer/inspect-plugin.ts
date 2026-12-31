@@ -11,7 +11,7 @@ export function registerDesignerInspectPlugin(server: McpServer): void {
       description: `Show the metadata of one RESTForge Designer plugin (declared schema, fields, components, configuration), by running npx restforge-designer plugins inspect. Read-only, no license needed.
 
 USE WHEN:
-- The user asks about one plugin ("apa isi plugin vanilla-js-auth", "schema plugin designer")
+- The user asks about one plugin ("apa isi plugin template-01", "schema plugin designer")
 - Learning which fields and components a plugin expects before writing a UDF for it
 
 DO NOT USE FOR:
@@ -30,7 +30,7 @@ NOTES:
         plugin: z
           .string()
           .min(1)
-          .describe('The plugin id to inspect (e.g. vanilla-js-auth)'),
+          .describe('The plugin id to inspect (e.g. template-01)'),
         pluginsDir: z
           .string()
           .min(1)

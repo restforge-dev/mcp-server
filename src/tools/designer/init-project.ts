@@ -34,7 +34,7 @@ Preconditions:
         plugin: z
           .string()
           .min(1)
-          .describe('The plugin id to initialise the project from (e.g. vanilla-js-basic). Required.'),
+          .describe('The plugin id to initialise the project from (e.g. template-basic). Required.'),
         output: z
           .string()
           .min(1)
